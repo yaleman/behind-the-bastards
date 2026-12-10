@@ -208,3 +208,27 @@ def test_archive_all_runs_metadata_then_parallel_transcripts(tmp_path):
     assert json.loads(episode_path.read_text())["id"] == 329558837
     assert calls[0][0] == "json"
     assert any(kind == "text" for kind, _ in calls)
+
+
+def test_extract_transcript_url_decodes_escaped_iheart_payload():
+    html = r'<script>self.__next_f.push([1,"{\"transcript\":\"https://api.omny.fm/orgs/example/clips/clip-id/transcript?format=SubRip\u0026t=12345\"}"])</script>'
+
+    assert (
+        archive_btb.extract_transcript_url(html)
+        == "https://api.omny.fm/orgs/example/clips/clip-id/transcript?format=SubRip&t=12345"
+    )
+
+
+def test_main_reports_total_transcript_outage_to_actions(tmp_path, monkeypatch):
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    counters = archive_btb.make_counters()
+    counters.update(episodes_new=1, transcripts_failed=2)
+    monkeypatch.setattr(archive_btb, "archive_all", lambda: counters)
+
+    assert archive_btb.main() == 0
+    assert output.read_text() == "transcript_outage=true\n"
+
+    counters.update(transcripts_unchanged=1)
+    assert archive_btb.main() == 0
+    assert output.read_text().splitlines()[-1] == "transcript_outage=false"

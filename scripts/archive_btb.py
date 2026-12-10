@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from collections.abc import Callable
@@ -24,7 +25,8 @@ EPISODE_API_URL = (
 EPISODE_LIMIT = 100
 DEFAULT_TRANSCRIPT_WORKERS = 16
 TRANSCRIPT_URL_PATTERN = re.compile(
-    r"https://api\.omny\.fm/[^\"']+/transcript\?format=SubRip[^\"']*"
+    r"https://api\.omny\.fm/[^\"'\\\s<>]+/transcript\?format=SubRip"
+    r"(?:\\u[0-9a-fA-F]{4}|[^\"'\\\s<>\x00-\x1f])*"
 )
 DEFAULT_HEADERS = {
     "User-Agent": "behind-the-bastards-archiver/0.1",
@@ -133,7 +135,8 @@ def extract_transcript_url(html: str) -> str | None:
     match = TRANSCRIPT_URL_PATTERN.search(html)
     if match is None:
         return None
-    return unescape(match.group(0))
+    # iHeart may embed the URL in a JSON string inside its HTML.
+    return unescape(json.loads(f'"{match.group(0)}"'))
 
 
 def archive_metadata_episode(
@@ -269,7 +272,15 @@ def archive_all(
 
 
 def main() -> int:
-    archive_all()
+    counters = archive_all()
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        successful = sum(
+            counters[f"transcripts_{status}"]
+            for status in ("new", "updated", "unchanged")
+        )
+        outage = counters["transcripts_failed"] > 0 and successful == 0
+        with Path(output).open("a", encoding="utf-8") as stream:
+            stream.write(f"transcript_outage={str(outage).lower()}\n")
     return 0
 
 
